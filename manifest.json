@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "locale": "vi_VN",
+  "locale": "C.UTF-8",
   "platform": "4.6.1",
   "metadata": {
     "appmode": "quarto-shiny",

@@ -18,6 +18,13 @@ execute:
 #| context: setup
 #| include: false
 
+if (Sys.info()[["sysname"]] != "Windows") {
+  suppressWarnings({
+    loc <- tryCatch(Sys.setlocale("LC_ALL", "C.UTF-8"), error = function(e) "")
+    if (identical(loc, "")) tryCatch(Sys.setlocale("LC_ALL", "en_US.UTF-8"), error = function(e) "")
+  })
+}
+
 library(shiny)
 library(ggplot2)
 library(dplyr)
