@@ -1,0 +1,1290 @@
+---
+title: "Dashboard Phân tích Nhiên liệu Ô tô"
+author: "Nguyễn Xuân Phúc - 3110524025"
+format:
+  dashboard:
+    theme: cosmo
+    orientation: rows
+    scrolling: true
+    expandable: true
+server: shiny
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| context: setup
+#| include: false
+
+library(shiny)
+library(ggplot2)
+library(dplyr)
+library(randomForest)
+
+xe_df <- ggplot2::mpg %>%
+  mutate(
+    he_dan_dong = case_when(
+      drv == "f" ~ "Cầu trước",
+      drv == "r" ~ "Cầu sau",
+      drv == "4" ~ "Hai cầu (4WD)"
+    ),
+    hop_so = ifelse(grepl("auto", trans), "Tự động", "Số sàn"),
+    hieu_suat_tb = (cty + hwy) / 2
+  ) %>%
+  mutate(across(c(drv, hop_so, class, he_dan_dong), as.factor))
+```
+
+```{=html}
+<style>
+body { background: #f1f5f9; }
+
+/* Navbar — toàn bộ chữ trắng, đè theme cosmo */
+.navbar {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 50%, #06b6d4 100%) !important;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.2) !important;
+}
+/* Kéo tác giả sát lề trái, cùng dòng với tiêu đề */
+.navbar-brand {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px !important;
+  color: #fff !important;
+  font-weight: 700 !important;
+}
+.navbar-brand .navbar-brand-title { order: 1; font-size: 1rem; font-weight: 700; }
+.navbar-brand .navbar-brand-subtitle,
+.navbar-brand small { order: 2; font-size: 0.8rem; font-weight: 500; opacity: 0.9; }
+
+/* Force trắng mọi chữ trong navbar */
+.navbar-brand *, nav.navbar a, nav.navbar span,
+nav.navbar div, nav.navbar .navbar-nav .nav-link {
+  color: #fff !important;
+}
+.navbar-nav .nav-link { font-weight: 600; opacity: 0.88; }
+.navbar-nav .nav-link:hover { opacity: 1 !important; }
+.navbar-nav .nav-link.active {
+  font-weight: 800; opacity: 1;
+  border-bottom: 3px solid #67e8f9 !important;
+}
+
+/* Sidebar bộ lọc */
+.sidebar {
+  background: linear-gradient(180deg, #f8fafc 0%, #edf5fc 100%) !important;
+  border-right: 1px solid #dbeafe !important;
+  padding: 20px;
+}
+.sidebar h3 {
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  border-bottom: 2px solid #dbeafe;
+  padding-bottom: 8px;
+  margin-bottom: 16px;
+}
+label { color: #0284c7 !important; font-size: 12px; font-weight: 600; }
+select, .form-control, .form-select {
+  background: #fff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+}
+input[type="range"] { accent-color: #0284c7; }
+
+/* Card & Bố cục */
+.card {
+  background: #fff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.05) !important;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.08) !important; }
+.card-header { font-weight: 700; border-radius: 14px 14px 0 0 !important; padding: 10px 16px !important; }
+.bslib-grid { gap: 16px !important; }
+
+/* Value boxes — đảm bảo số hiển thị */
+.value-box { border-radius: 14px !important; }
+.value-box .value-box-value { font-size: 2rem !important; font-weight: 800 !important; color: #fff !important; }
+.value-box .value-box-title { color: rgba(255,255,255,0.9) !important; font-size: 0.85rem !important; }
+
+/* Màu sắc nhận diện từng ô */
+.card-blue   { border-top: 4px solid #0284c7 !important; }
+.card-blue .card-header   { background: linear-gradient(90deg, #f0f9ff, #e0f2fe) !important; color: #0369a1 !important; border-bottom: 2px solid #bae6fd; }
+
+.card-green  { border-top: 4px solid #10b981 !important; }
+.card-green .card-header  { background: linear-gradient(90deg, #ecfdf5, #d1fae5) !important; color: #047857 !important; border-bottom: 2px solid #a7f3d0; }
+
+.card-purple { border-top: 4px solid #8b5cf6 !important; }
+.card-purple .card-header { background: linear-gradient(90deg, #f5f3ff, #ede9fe) !important; color: #6d28d9 !important; border-bottom: 2px solid #ddd6fe; }
+
+.card-amber  { border-top: 4px solid #f59e0b !important; }
+.card-amber .card-header  { background: linear-gradient(90deg, #fffbeb, #fef3c7) !important; color: #b45309 !important; border-bottom: 2px solid #fde68a; }
+
+/* Bảng dữ liệu Trang 3 */
+.card-table .card-body { background: linear-gradient(180deg, #fbfdff, #f0f7ff) !important; padding: 16px !important; }
+
+/* Verbatim thông số mô hình — không tràn ngang */
+pre.shiny-text-output, .shiny-verbatim-text-output pre {
+  font-size: 11.5px !important;
+  line-height: 1.55 !important;
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  overflow-x: hidden !important;
+  background: #f8fafc !important;
+  border: 1px solid #dbeafe !important;
+  border-radius: 8px !important;
+  padding: 12px 14px !important;
+}
+
+.table {
+  background: #fff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+}
+.table thead th {
+  background: linear-gradient(180deg, #e0f2fe, #bae6fd) !important;
+  color: #0369a1 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  border-bottom: 2px solid #7dd3fc !important;
+  padding: 10px !important;
+}
+.table-striped tbody tr:nth-of-type(odd) { background-color: #f8fafc !important; }
+.table-hover tbody tr:hover { background-color: #e0f2fe !important; }
+.table tbody td { padding: 9px 12px !important; font-size: 13px !important; vertical-align: middle !important; }
+
+/* Chắc chắn chữ navbar trắng — ghi đè mọi theme */
+nav.navbar a, nav.navbar span, nav.navbar div,
+nav.navbar .navbar-brand, nav.navbar .navbar-nav .nav-link {
+  color: #fff !important;
+}
+
+/* Ô dự đoán xe mới */
+.du-doan-box {
+  background: #f8fafc;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 10px;
+}
+
+/* Trang 4 — tiêu đề card không bị cắt */
+.tab-content .card-header {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+
+/* Trang 4 — tắt hiệu ứng nâng card khi rê chuột */
+.tab-content .card:hover { transform: none; }
+
+/* Dòng ghi chú dưới biểu đồ */
+.ghi-chu-bd {
+  font-size: 12px;
+  color: #64748b;
+  font-style: italic;
+  margin: 6px 0 0 0;
+}
+
+/* Bảng trong Trang 4 rộng hết card */
+.tab-content .table { width: 100% !important; }
+
+/* Chữ tab Trang 4 không bị trắng trên trắng */
+.tab-content .nav-tabs .nav-link { color: #0369a1 !important; }
+.tab-content .nav-tabs .nav-link.active {
+  font-weight: 700;
+  border-bottom: 2px solid #0284c7 !important;
+  color: #0284c7 !important;
+}
+</style>
+```
+
+# {.sidebar}
+
+### Bộ lọc dữ liệu
+
+```{r}
+selectInput(
+  inputId = "hang_xe",
+  label = "1. Hãng sản xuất:",
+  choices = c("Tất cả", sort(unique(xe_df$manufacturer))),
+  selected = "audi"
+)
+
+selectInput(
+  inputId = "loai_xe",
+  label = "2. Loại xe:",
+  choices = c("Tất cả", sort(unique(xe_df$class))),
+  selected = "Tất cả"
+)
+
+selectInput(
+  inputId = "dan_dong",
+  label = "3. Hệ dẫn động:",
+  choices = c("Tất cả", unique(xe_df$he_dan_dong)),
+  selected = "Tất cả"
+)
+
+sliderInput(
+  inputId = "hwy_range",
+  label = "4. Hiệu suất cao tốc (mpg):",
+  min = min(xe_df$hwy),
+  max = max(xe_df$hwy),
+  value = c(min(xe_df$hwy), max(xe_df$hwy)),
+  step = 1
+)
+```
+
+---
+
+*Nguồn: Bộ dữ liệu `mpg` — EPA Mỹ, 1999–2008*
+
+# Trang 1: Tổng quan {orientation="rows"}
+
+## Row {height=20%}
+
+::: {.valuebox icon="car-front-fill" color="primary"}
+Số dòng xe
+
+```{r}
+textOutput("vb_so_xe")
+```
+:::
+
+::: {.valuebox icon="speedometer2" color="success"}
+Động cơ TB (Lít)
+
+```{r}
+textOutput("vb_dong_co")
+```
+:::
+
+::: {.valuebox icon="fuel-pump-fill" color="info"}
+Cao tốc TB (mpg)
+
+```{r}
+textOutput("vb_hwy_tb")
+```
+:::
+
+## Row {height=80%}
+
+:::: {.card .card-blue title="📊 Số lượng xe theo từng Loại xe (Class)"}
+```{r}
+plotOutput("plot_bar_class", height = "320px")
+```
+::::
+
+:::: {.card .card-green title="🌊 Mật độ Phân phối Hiệu suất Cao tốc (mpg)"}
+```{r}
+plotOutput("plot_density", height = "320px")
+```
+::::
+
+# Trang 2: So sánh & Tương quan {orientation="rows"}
+
+## Row 1 {height=50%}
+
+:::: {.card .card-green title="⛽ Tiêu thụ Nhiên liệu: Nội thành vs. Cao tốc theo Hãng xe" width=58%}
+```{r}
+plotOutput("plot_bar_cty_hwy", height = "280px")
+```
+::::
+
+:::: {.card .card-blue title="🚗 Hiệu suất theo Loại hộp số (Số sàn vs. Tự động)" width=42%}
+```{r}
+plotOutput("plot_box_trans", height = "280px")
+```
+::::
+
+## Row 2 {height=50%}
+
+:::: {.card .card-purple title="📈 Xu hướng Tương quan: Dung tích Động cơ (L) vs. Cao tốc (mpg)" width=58%}
+```{r}
+plotOutput("plot_scatter", height = "280px")
+```
+::::
+
+:::: {.card .card-amber title="⚙️ Phân bố Hiệu suất theo Hệ dẫn động" width=42%}
+```{r}
+plotOutput("plot_violin", height = "280px")
+```
+::::
+
+# Trang 3: Dữ liệu {orientation="rows" scrolling="true"}
+
+## Row
+
+:::: {.card .card-green .card-table title="📊 Thống kê Tổng hợp theo Loại xe" width=58%}
+```{r}
+tableOutput("table_tonghop")
+```
+::::
+
+:::: {.card .card-amber .card-table title="🏆 Top 7 Xe Tiết kiệm Nhiên liệu nhất (sau lọc)" width=42%}
+```{r}
+tableOutput("table_top7")
+```
+::::
+
+# Trang 4: Mô hình Dự báo {orientation="rows"}
+
+## Row {.tabset}
+
+### Column {title="1. Huấn luyện mô hình"}
+
+#### Row
+
+:::: {.card .card-blue title="🎯 Thiết lập mô hình" width=45%}
+
+> *Mô hình dùng toàn bộ 234 xe, không phụ thuộc bộ lọc ở sidebar.*
+
+```{r}
+checkboxGroupInput(
+  inputId  = "bien_doc_lap",
+  label    = "Chọn biến độc lập:",
+  choices  = c(
+    "Dung tích động cơ (displ)" = "displ",
+    "Số xy-lanh (cyl)"          = "cyl",
+    "Hệ dẫn động (drv)"         = "drv",
+    "Loại hộp số"               = "hop_so",
+    "Loại xe (class)"           = "class",
+    "Tiêu thụ nội thành (cty)"  = "cty"
+  ),
+  selected = c("displ", "drv", "hop_so"),
+  inline   = TRUE
+)
+```
+
+```{r}
+uiOutput("canh_bao_cty")
+```
+
+```{r}
+sliderInput(
+  inputId = "ty_le_train",
+  label   = "Tỷ lệ tập huấn luyện (%):",
+  min = 60, max = 90, value = 75, step = 5,
+  width = "100%"
+)
+
+fluidRow(
+  column(6,
+    sliderInput(
+      inputId = "k_knn",
+      label   = "K láng giềng (KNN):",
+      min = 1, max = 25, value = 7, step = 1
+    )
+  ),
+  column(6,
+    sliderInput(
+      inputId = "ntree",
+      label   = "Số cây (RF):",
+      min = 100, max = 1000, value = 300, step = 100
+    )
+  )
+)
+```
+
+```{r}
+actionButton(
+  inputId = "btn_train",
+  label   = "▶ Huấn luyện mô hình",
+  class   = "btn btn-primary"
+)
+```
+
+::::
+
+:::: {.card .card-blue title="📋 Thông số hồi quy" width=55%}
+
+```{r}
+verbatimTextOutput("mohinh_summary")
+```
+
+```{r}
+verbatimTextOutput("bang_vif")
+```
+
+::::
+
+#### Row
+
+:::: {.card .card-purple title="📈 Hệ số hồi quy (KTC 95%)" width=50%}
+
+```{r}
+plotOutput("plot_coef", height = "260px")
+```
+
+```{r}
+tags$p("Thanh lỗi cắt qua 0 → biến không có ý nghĩa thống kê (α = 0.05).", class = "ghi-chu-bd")
+```
+
+::::
+
+:::: {.card .card-purple title="📐 Kiểm tra phân phối chuẩn" width=50%}
+
+```{r}
+plotOutput("plot_qq", height = "260px")
+```
+
+```{r}
+tags$p("Điểm bám sát đường đỏ → phần dư xấp xỉ phân phối chuẩn.", class = "ghi-chu-bd")
+```
+
+::::
+
+#### Row
+
+:::: {.card .card-purple title="🌲 Độ quan trọng biến (RF)" width=50%}
+
+```{r}
+plotOutput("plot_rf_importance", height = "260px")
+```
+
+```{r}
+tags$p("% MSE tăng thêm khi xáo trộn biến đó.", class = "ghi-chu-bd")
+```
+
+::::
+
+:::: {.card .card-green title="🔍 Chọn k cho KNN" width=50%}
+
+```{r}
+plotOutput("plot_k_rmse", height = "260px")
+```
+
+```{r}
+tags$p("Điểm đỏ là k đang chọn. k nhỏ dễ quá khớp, k lớn quá đơn giản.", class = "ghi-chu-bd")
+```
+
+::::
+
+### Column {title="2. Đánh giá mô hình"}
+
+#### Row
+
+:::: {.card .card-purple title="🏆 Kết quả tổng quan"}
+
+```{r}
+uiOutput("ten_mo_hinh_tot")
+```
+
+```{r}
+uiOutput("bang_chi_so")
+```
+
+```{r}
+uiOutput("ket_luan_mo_hinh")
+```
+
+::::
+
+#### Row
+
+:::: {.card .card-green title="📊 So sánh trên tập Test" width=50%}
+
+```{r}
+tableOutput("bang_so_sanh")
+```
+
+::::
+
+:::: {.card .card-green title="🔁 Kiểm định chéo 5-fold" width=50%}
+
+```{r}
+tableOutput("bang_cv")
+```
+
+::::
+
+#### Row
+
+:::: {.card .card-amber title="🎯 Thực tế vs. Dự báo" width=60%}
+
+```{r}
+plotOutput("plot_test_pred", height = "280px")
+```
+
+```{r}
+tags$p("Điểm càng gần đường chéo → dự báo càng chính xác.", class = "ghi-chu-bd")
+```
+
+::::
+
+:::: {.card .card-amber title="📉 Phần dư (hồi quy)" width=40%}
+
+```{r}
+plotOutput("plot_residual", height = "280px")
+```
+
+```{r}
+tags$p("Phần dư phân tán đều quanh 0 → giả định tuyến tính được thỏa.", class = "ghi-chu-bd")
+```
+
+::::
+
+#### Row
+
+:::: {.card .card-blue title="🚗 Dự đoán cho xe mới"}
+
+```{r}
+fluidRow(
+  column(2,
+    numericInput("new_displ", "Dung tích (L):",
+                 value = 2.0, min = 1.6, max = 7.0, step = 0.1)
+  ),
+  column(2,
+    selectInput("new_cyl", "Xy-lanh:",
+                choices = c("4", "5", "6", "8"), selected = "4")
+  ),
+  column(3,
+    selectInput("new_drv", "Dẫn động:",
+                choices = c("Cầu trước" = "f", "Cầu sau" = "r", "Hai cầu (4WD)" = "4"),
+                selected = "f")
+  ),
+  column(2,
+    selectInput("new_hop_so", "Hộp số:",
+                choices = c("Số sàn", "Tự động"), selected = "Số sàn")
+  ),
+  column(3,
+    selectInput("new_class", "Loại xe:",
+                choices = levels(xe_df$class), selected = "compact")
+  )
+)
+```
+
+```{r}
+uiOutput("du_doan_moi")
+```
+
+::::
+
+```{r}
+#| context: server
+
+my_theme <- theme_minimal(base_size = 13) +
+  theme(
+    panel.grid.major = element_line(color = "#f1f5f9"),
+    panel.grid.minor = element_blank(),
+    axis.text = element_text(color = "#64748b"),
+    axis.title = element_text(color = "#0284c7", face = "bold"),
+    legend.text = element_text(color = "#475569"),
+    legend.title = element_text(color = "#0284c7", face = "bold")
+  )
+
+# Lọc dữ liệu theo bộ lọc
+filtered_data <- reactive({
+  df <- xe_df
+  if (input$hang_xe != "Tất cả") df <- df[df$manufacturer == input$hang_xe, ]
+  if (input$loai_xe != "Tất cả") df <- df[df$class == input$loai_xe, ]
+  if (input$dan_dong != "Tất cả") df <- df[df$he_dan_dong == input$dan_dong, ]
+  df[df$hwy >= input$hwy_range[1] & df$hwy <= input$hwy_range[2], ]
+})
+
+# Thống kê tổng hợp (Value boxes)
+output$vb_so_xe <- renderText({ nrow(filtered_data()) })
+
+output$vb_dong_co <- renderText({
+  df <- filtered_data()
+  if (nrow(df) == 0) return("N/A")
+  round(mean(df$displ), 2)
+})
+
+output$vb_hwy_tb <- renderText({
+  df <- filtered_data()
+  if (nrow(df) == 0) return("N/A")
+  round(mean(df$hwy), 1)
+})
+
+# 1. Phân bố số lượng theo loại xe
+output$plot_bar_class <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  df %>%
+    count(class) %>%
+    ggplot(aes(x = reorder(class, n), y = n, fill = class)) +
+    geom_col(width = 0.7) +
+    geom_text(aes(label = n), hjust = -0.3, color = "#0284c7", size = 4, fontface = "bold") +
+    coord_flip() +
+    scale_fill_brewer(palette = "Set2") +
+    labs(x = "Loại xe", y = "Số lượng") +
+    my_theme +
+    theme(legend.position = "none")
+})
+
+# 2. Mật độ hiệu suất cao tốc theo hộp số
+output$plot_density <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 1)
+
+  ggplot(df, aes(x = hwy, fill = hop_so)) +
+    geom_density(alpha = 0.45, adjust = 1.2) +
+    scale_fill_manual(values = c("Số sàn" = "#0284c7", "Tự động" = "#38bdf8")) +
+    labs(x = "Hiệu suất cao tốc (mpg)", y = "Mật độ", fill = "Hộp số") +
+    my_theme
+})
+
+# 3. Phân bố hiệu suất cao tốc giữa các loại hộp số
+output$plot_box_trans <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  ggplot(df, aes(x = hop_so, y = hwy, fill = hop_so)) +
+    geom_boxplot(alpha = 0.75, outlier.color = "#0284c7", outlier.size = 2) +
+    scale_fill_manual(values = c("Số sàn" = "#7dd3fc", "Tự động" = "#bae6fd")) +
+    labs(x = "Loại hộp số", y = "Hiệu suất cao tốc (mpg)") +
+    my_theme +
+    theme(legend.position = "none")
+})
+
+# 4. So sánh mức tiêu thụ nội thành và cao tốc theo hãng
+output$plot_bar_cty_hwy <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  df_tb <- df %>%
+    group_by(manufacturer) %>%
+    summarise(noi_thanh = mean(cty), cao_toc = mean(hwy))
+
+  df_long <- rbind(
+    data.frame(hang = df_tb$manufacturer, mpg = df_tb$noi_thanh, loai = "Nội thành"),
+    data.frame(hang = df_tb$manufacturer, mpg = df_tb$cao_toc,   loai = "Cao tốc")
+  )
+
+  ggplot(df_long, aes(x = reorder(hang, mpg), y = mpg, fill = loai)) +
+    geom_col(position = "dodge", width = 0.7) +
+    coord_flip() +
+    scale_fill_manual(values = c("Nội thành" = "#38bdf8", "Cao tốc" = "#0284c7")) +
+    labs(x = "Hãng xe", y = "Hiệu suất TB (mpg)", fill = NULL) +
+    my_theme
+})
+
+# 5. Tương quan dung tích động cơ và hiệu suất cao tốc
+output$plot_scatter <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  ggplot(df, aes(x = displ, y = hwy, color = class)) +
+    geom_point(size = 3.2, alpha = 0.85) +
+    geom_smooth(method = "lm", se = TRUE, color = "#8b5cf6", fill = "#ddd6fe", linewidth = 1.2) +
+    scale_color_brewer(palette = "Set2") +
+    labs(x = "Thể tích động cơ (Lít)", y = "Hiệu suất cao tốc (mpg)", color = "Loại xe") +
+    my_theme
+})
+
+# 6. Phân bố hiệu suất theo hệ dẫn động
+output$plot_violin <- renderPlot({
+  df <- filtered_data()
+  req(nrow(df) > 1)
+
+  ggplot(df, aes(x = he_dan_dong, y = hwy, fill = he_dan_dong)) +
+    geom_violin(alpha = 0.65, trim = FALSE) +
+    geom_boxplot(width = 0.12, fill = "white", color = "#b45309", outlier.size = 1.5) +
+    scale_fill_manual(values = c("Cầu trước" = "#fde68a", "Cầu sau" = "#fed7aa", "Hai cầu (4WD)" = "#bae6fd")) +
+    labs(x = "Hệ dẫn động", y = "Hiệu suất cao tốc (mpg)") +
+    my_theme +
+    theme(legend.position = "none")
+})
+
+# 7. Bảng thống kê tổng hợp theo loại xe
+output$table_tonghop <- renderTable({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  df %>%
+    group_by(`Loại xe` = class) %>%
+    summarise(
+      `Số mẫu`    = n(),
+      `Động cơ TB (L)` = round(mean(displ), 2),
+      `Nội thành TB`   = round(mean(cty), 1),
+      `Cao tốc TB`     = round(mean(hwy), 1),
+      `HQ Trung bình`  = round(mean(hieu_suat_tb), 1)
+    ) %>%
+    arrange(desc(`Cao tốc TB`))
+}, striped = TRUE, hover = TRUE, bordered = TRUE, align = "c")
+
+# Top 7 xe tiết kiệm nhiên liệu nhất
+output$table_top7 <- renderTable({
+  df <- filtered_data()
+  req(nrow(df) > 0)
+
+  df %>%
+    arrange(desc(hwy)) %>%
+    distinct(manufacturer, model, .keep_all = TRUE) %>%
+    head(7) %>%
+    select(manufacturer, model, hop_so, cty, hwy) %>%
+    rename(
+      Hãng = manufacturer, `Dòng xe` = model,
+      `Hộp số` = hop_so, `N.Thành` = cty, `C.Tốc` = hwy
+    )
+}, striped = TRUE, hover = TRUE, bordered = TRUE, align = "c")
+
+# TRANG 4: MÔ HÌNH DỰ BÁO
+
+# Hàm đổi tên hệ số cho dễ đọc
+doi_ten_he_so <- function(ten) {
+  ten <- gsub("^displ$",         "Dung tích động cơ",             ten)
+  ten <- gsub("^cyl$",           "Số xy-lanh",                    ten)
+  ten <- gsub("^cty$",           "Tiêu thụ nội thành",            ten)
+  ten <- gsub("^drvf$",          "Cầu trước (so với 4WD)",        ten)
+  ten <- gsub("^drvr$",          "Cầu sau (so với 4WD)",          ten)
+  ten <- gsub("^hop_soTự động$", "Tự động (so với Số sàn)",       ten)
+  ten <- gsub("^class(.+)$",     "Loại: \\1 (so với 2seater)",    ten)
+  ten
+}
+
+# Hàm xuống dòng tên biến dài
+ten_wrap <- function(x) sapply(strwrap(x, 22, simplify = FALSE), paste, collapse = "\n")
+
+# Hàm tính chỉ số RMSE, MAE, R²
+tinh_chi_so <- function(y, p) {
+  r2   <- 1 - sum((y - p)^2) / sum((y - mean(y))^2)
+  rmse <- sqrt(mean((y - p)^2))
+  mae  <- mean(abs(y - p))
+  c(RMSE = rmse, MAE = mae, R2 = r2)
+}
+
+# Hàm KNN tự viết
+knn_reg <- function(X_train, y_train, X_test, k) {
+  apply(X_test, 1, function(xq) {
+    d   <- sqrt(rowSums((X_train - matrix(xq, nrow = nrow(X_train),
+                                          ncol = ncol(X_train), byrow = TRUE))^2))
+    idx <- order(d)[seq_len(k)]
+    mean(y_train[idx])
+  })
+}
+
+# Hàm tính VIF bằng base R
+tinh_vif <- function(mo_hinh) {
+  X <- model.matrix(mo_hinh)[, -1, drop = FALSE]
+  if (ncol(X) <= 1) return(NULL)
+  sapply(colnames(X), function(v) {
+    r2 <- summary(lm(X[, v] ~ X[, colnames(X) != v]))$r.squared
+    1 / (1 - r2)
+  })
+}
+
+# Cảnh báo khi chọn cty
+output$canh_bao_cty <- renderUI({
+  if ("cty" %in% input$bien_doc_lap) {
+    tags$p(
+      style = "color:#b45309; font-size:12px; margin:4px 0 0 0;",
+      "cty và hwy đều đo mức tiêu thụ nhiên liệu (tương quan ≈ 0.96), R² cao nhưng ít ý nghĩa dự báo."
+    )
+  }
+})
+
+# Reactive: huấn luyện khi nhấn nút
+mo_hinh_rv <- eventReactive(input$btn_train, {
+  validate(need(length(input$bien_doc_lap) >= 1, "Hãy chọn ít nhất 1 biến độc lập"))
+
+  k     <- input$k_knn
+  ntree <- input$ntree
+  bien  <- input$bien_doc_lap
+
+  ty_le <- input$ty_le_train / 100
+  set.seed(42)
+  idx   <- sample(seq_len(nrow(xe_df)), size = floor(ty_le * nrow(xe_df)))
+  train <- xe_df[ idx, ]
+  test  <- xe_df[-idx, ]
+
+  cong_thuc <- as.formula(
+    paste("hwy ~", paste(bien, collapse = " + "))
+  )
+
+  # Hồi quy tuyến tính
+  m_lm <- lm(cong_thuc, data = train)
+
+  # Random Forest
+  m_rf <- randomForest(cong_thuc, data = train,
+                       ntree = ntree, importance = TRUE)
+
+  # KNN — chuẩn hóa theo train
+  X_all <- model.matrix(cong_thuc, xe_df)[, -1, drop = FALSE]
+  mu    <- colMeans(X_all[idx, , drop = FALSE])
+  sd_v  <- apply(X_all[idx, , drop = FALSE], 2, sd)
+  sd_v[sd_v == 0] <- 1
+  X_sc  <- scale(X_all, center = mu, scale = sd_v)
+
+  p_knn_tr <- knn_reg(X_sc[ idx, , drop = FALSE], train$hwy,
+                      X_sc[ idx, , drop = FALSE], k)
+  p_knn_te <- knn_reg(X_sc[ idx, , drop = FALSE], train$hwy,
+                      X_sc[-idx, , drop = FALSE], k)
+
+  du_bao <- list(
+    Baseline        = rep(mean(train$hwy), nrow(test)),
+    `Hồi quy LM`   = predict(m_lm, newdata = test),
+    `Random Forest` = predict(m_rf, newdata = test),
+    KNN             = p_knn_te
+  )
+
+  list(
+    m_lm = m_lm, m_rf = m_rf,
+    train = train, test = test, idx = idx,
+    mu = mu, sd_v = sd_v, X_all = X_all,
+    cong_thuc = cong_thuc,
+    du_bao = du_bao,
+    p_knn_tr = p_knn_tr,
+    k = k, ntree = ntree, bien = bien
+  )
+}, ignoreNULL = FALSE)
+
+# Thông số hồi quy tuyến tính
+output$mohinh_summary <- renderPrint({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+  s  <- summary(kq$m_lm)
+  f  <- s$fstatistic
+  pf_val <- pf(f[1], f[2], f[3], lower.tail = FALSE)
+  cat(sprintf("Số quan sát (train) : %d\n",     nrow(kq$train)))
+  cat(sprintf("R²                  : %.4f\n",   s$r.squared))
+  cat(sprintf("R² hiệu chỉnh       : %.4f\n",   s$adj.r.squared))
+  cat(sprintf("F-statistic         : %.2f (df1=%d, df2=%d)\n",
+              f[1], f[2], f[3]))
+  cat(sprintf("p-value (F-test)    : %.2e\n",   pf_val))
+  cat(sprintf("Sai số chuẩn (RSE)  : %.4f\n\n", s$sigma))
+  cat("Hệ số hồi quy:\n")
+  printCoefmat(s$coefficients, signif.stars = TRUE, digits = 4)
+})
+
+# Bảng VIF
+output$bang_vif <- renderPrint({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+  vif_vals <- tinh_vif(kq$m_lm)
+  if (is.null(vif_vals)) {
+    cat("Không áp dụng (chỉ 1 biến)\n")
+    return(invisible(NULL))
+  }
+  nms <- doi_ten_he_so(names(vif_vals))
+  cat("Kiểm định đa cộng tuyến (VIF):\n")
+  for (i in seq_along(vif_vals)) {
+    ghi_chu <- if (vif_vals[i] > 5) "  *** Đa cộng tuyến" else ""
+    cat(sprintf("  %-40s %.2f%s\n", nms[i], vif_vals[i], ghi_chu))
+  }
+})
+
+# Biểu đồ hệ số hồi quy
+output$plot_coef <- renderPlot({
+  kq  <- mo_hinh_rv()
+  req(!is.null(kq))
+  cf  <- confint(kq$m_lm)
+  s   <- summary(kq$m_lm)$coefficients
+  df_cf <- data.frame(
+    bien  = ten_wrap(doi_ten_he_so(rownames(s)[-1])),
+    he_so = s[-1, 1],
+    lo    = cf[-1, 1],
+    hi    = cf[-1, 2]
+  )
+  ggplot(df_cf, aes(x = reorder(bien, he_so), y = he_so, fill = he_so > 0)) +
+    geom_col(width = 0.55) +
+    geom_errorbar(aes(ymin = lo, ymax = hi),
+                  width = 0.22, color = "#475569", linewidth = 0.8) +
+    geom_hline(yintercept = 0, linetype = "dashed", color = "#94a3b8") +
+    coord_flip() +
+    scale_fill_manual(values = c("TRUE" = "#0284c7", "FALSE" = "#f87171"),
+                      guide = "none") +
+    labs(x = NULL, y = "Hệ số β") +
+    my_theme
+})
+
+# Reactive tổng hợp chỉ số đánh giá
+danh_gia_rv <- reactive({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  cs_lm  <- tinh_chi_so(kq$test$hwy, kq$du_bao[["Hồi quy LM"]])
+  cs_rf  <- tinh_chi_so(kq$test$hwy, kq$du_bao[["Random Forest"]])
+  cs_knn <- tinh_chi_so(kq$test$hwy, kq$du_bao[["KNN"]])
+  cs_bl  <- tinh_chi_so(kq$test$hwy, kq$du_bao[["Baseline"]])
+
+  cs_tr_lm <- tinh_chi_so(kq$train$hwy, predict(kq$m_lm, newdata = kq$train))
+  cs_tr_rf <- tinh_chi_so(kq$train$hwy, predict(kq$m_rf, newdata = kq$train))
+  cs_tr_knn <- tinh_chi_so(kq$train$hwy, kq$p_knn_tr)
+
+  bang <- data.frame(
+    `Mô hình` = c("Baseline", "Hồi quy LM", "Random Forest", "KNN"),
+    `RMSE`    = round(c(cs_bl["RMSE"], cs_lm["RMSE"], cs_rf["RMSE"], cs_knn["RMSE"]), 3),
+    `MAE`     = round(c(cs_bl["MAE"],  cs_lm["MAE"],  cs_rf["MAE"],  cs_knn["MAE"]),  3),
+    `R² Test` = round(c(cs_bl["R2"],   cs_lm["R2"],   cs_rf["R2"],   cs_knn["R2"]),   3),
+    check.names = FALSE
+  )
+  bang <- bang[order(bang$RMSE), ]
+
+  # Mô hình tốt nhất (trừ Baseline)
+  bang_no_bl <- bang[bang$`Mô hình` != "Baseline", ]
+  ten_tt <- bang_no_bl$`Mô hình`[1]
+
+  cs_tr <- switch(ten_tt,
+    "Hồi quy LM"   = cs_tr_lm,
+    "Random Forest" = cs_tr_rf,
+    "KNN"           = cs_tr_knn
+  )
+  cs_te <- switch(ten_tt,
+    "Hồi quy LM"   = cs_lm,
+    "Random Forest" = cs_rf,
+    "KNN"           = cs_knn
+  )
+
+  list(
+    bang      = bang,
+    ten_tt    = ten_tt,
+    r2_tr     = cs_tr["R2"],
+    r2_te     = cs_te["R2"],
+    rmse_te   = cs_te["RMSE"],
+    mae_te    = cs_te["MAE"],
+    cs_lm     = cs_lm,
+    cs_rf     = cs_rf,
+    cs_knn    = cs_knn,
+    thuc_te   = kq$test$hwy,
+    du_bao    = kq$du_bao
+  )
+})
+
+# Tên mô hình tốt nhất
+output$ten_mo_hinh_tot <- renderUI({
+  rv <- danh_gia_rv()
+  req(!is.null(rv))
+  tags$p(
+    style = "font-weight:700; color:#6d28d9; font-size:14px; margin-bottom:6px;",
+    paste("Mô hình tốt nhất:", rv$ten_tt)
+  )
+})
+
+# 4 ô chỉ số mô hình tốt nhất
+output$bang_chi_so <- renderUI({
+  rv <- danh_gia_rv()
+  req(!is.null(rv))
+  o <- function(nhan, gia_tri, mau_bg, mau_chu) {
+    tags$div(
+      style = sprintf(
+        "flex:1; background:%s; border-radius:10px;
+         padding:12px 8px; text-align:center;", mau_bg
+      ),
+      tags$div(style = sprintf("font-size:11px; font-weight:700;
+                color:%s; text-transform:uppercase; letter-spacing:.8px;",
+                mau_chu), nhan),
+      tags$div(style = sprintf("font-size:24px; font-weight:800;
+                color:%s; margin-top:4px;", mau_chu), gia_tri)
+    )
+  }
+  tags$div(
+    style = "display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;",
+    o("R² Train",  sprintf("%.4f", rv$r2_tr),   "#dbeafe", "#1d4ed8"),
+    o("R² Test",   sprintf("%.4f", rv$r2_te),   "#ede9fe", "#6d28d9"),
+    o("RMSE Test", sprintf("%.3f", rv$rmse_te), "#dcfce7", "#166534"),
+    o("MAE Test",  sprintf("%.3f", rv$mae_te),  "#fef3c7", "#b45309")
+  )
+})
+
+# Bảng so sánh 4 mô hình
+output$bang_so_sanh <- renderTable({
+  rv <- danh_gia_rv()
+  req(!is.null(rv))
+  rv$bang
+}, striped = TRUE, hover = TRUE, bordered = TRUE, align = "c", digits = 3)
+
+# Đoạn kết luận tự sinh
+output$ket_luan_mo_hinh <- renderUI({
+  kq <- mo_hinh_rv()
+  rv <- danh_gia_rv()
+  req(!is.null(rv), !is.null(kq))
+
+  ten  <- rv$ten_tt
+  rmse <- rv$rmse_te
+
+  # So sánh với LM
+  rmse_lm <- rv$cs_lm["RMSE"]
+  rmse_rf <- rv$cs_rf["RMSE"]
+
+  cau1 <- if (ten == "Random Forest") {
+    pct <- round((rmse_lm - rmse_rf) / rmse_lm * 100, 0)
+    sprintf("Random Forest có RMSE test thấp nhất (%.2f), giảm %d%% so với hồi quy tuyến tính.", rmse, pct)
+  } else if (ten == "Hồi quy LM") {
+    sprintf("Hồi quy tuyến tính có RMSE test thấp nhất (%.2f), vừa chính xác vừa dễ diễn giải.", rmse)
+  } else {
+    sprintf("KNN có RMSE test thấp nhất (%.2f) với số láng giềng đang chọn.", rmse)
+  }
+
+  cau2 <- if (ten != "Hồi quy LM") {
+    "Hồi quy tuyến tính vẫn có lợi thế diễn giải được tác động của từng biến."
+  } else {
+    sprintf("Random Forest có RMSE = %.2f, không vượt trội dù phức tạp hơn.", rmse_rf)
+  }
+
+  # Diễn giải hệ số có ý nghĩa
+  s   <- summary(kq$m_lm)$coefficients
+  sig <- s[s[, 4] < 0.05, , drop = FALSE]
+  sig <- sig[rownames(sig) != "(Intercept)", , drop = FALSE]
+
+  cau3 <- ""
+  if (nrow(sig) > 0) {
+    bien_dau <- rownames(sig)[1]
+    he_so_v  <- round(sig[1, 1], 2)
+    p_v      <- sig[1, 4]
+    ten_bien <- doi_ten_he_so(bien_dau)
+    p_str    <- if (p_v < 0.001) "p < 0.001" else sprintf("p = %.3f", p_v)
+    cau3 <- if (bien_dau %in% c("displ", "cyl", "cty")) {
+      sprintf(
+        "Khi %s tăng 1 đơn vị, hiệu suất cao tốc thay đổi trung bình %.2f mpg (%s), giữ nguyên các yếu tố khác.",
+        ten_bien, he_so_v, p_str
+      )
+    } else {
+      sprintf(
+        "Nhóm %s có hiệu suất cao tốc chênh lệch trung bình %+.2f mpg (%s), giữ nguyên các yếu tố khác.",
+        ten_bien, he_so_v, p_str
+      )
+    }
+  }
+
+  # Ghi chú quá khớp RF
+  if (!is.null(rv$r2_tr) && !is.null(rv$r2_te)) {
+    diff_r2 <- rv$r2_tr - rv$r2_te
+    if (ten == "Random Forest" && diff_r2 > 0.1) {
+      cau3 <- paste(cau3,
+        sprintf("(Lưu ý: R² train của RF (%.2f) cao hơn R² test (%.2f) khá nhiều — hiện tượng quá khớp bình thường với Random Forest.)",
+                rv$r2_tr, rv$r2_te))
+    }
+  }
+
+  tags$div(
+    style = "font-size:13px; color:#334155; margin-top:8px; line-height:1.6;",
+    tags$p(cau1),
+    tags$p(cau2),
+    if (nzchar(cau3)) tags$p(cau3)
+  )
+})
+
+# Biểu đồ thực tế vs dự báo — 3 mô hình facet
+output$plot_test_pred <- renderPlot({
+  rv <- danh_gia_rv()
+  req(!is.null(rv))
+
+  mo_hinh_names <- c("Hồi quy LM", "Random Forest", "KNN")
+  df_te <- do.call(rbind, lapply(mo_hinh_names, function(nm) {
+    data.frame(thuc_te = rv$thuc_te,
+               du_bao  = rv$du_bao[[nm]],
+               mo_hinh = nm)
+  }))
+
+  ggplot(df_te, aes(x = thuc_te, y = du_bao)) +
+    geom_point(color = "#6d28d9", alpha = 0.6, size = 1.8) +
+    geom_abline(slope = 1, intercept = 0,
+                color = "#10b981", linewidth = 1.1, linetype = "dashed") +
+    facet_wrap(~ mo_hinh, nrow = 1) +
+    labs(x = "Thực tế (mpg)", y = "Dự báo (mpg)") +
+    my_theme +
+    theme(strip.text = element_text(face = "bold", size = 11))
+})
+
+# Độ quan trọng biến RF
+output$plot_rf_importance <- renderPlot({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  imp <- importance(kq$m_rf)[, "%IncMSE", drop = FALSE]
+  df_imp <- data.frame(
+    bien = ten_wrap(doi_ten_he_so(rownames(imp))),
+    imp  = imp[, 1]
+  )
+
+  ggplot(df_imp, aes(x = reorder(bien, imp), y = imp)) +
+    geom_col(fill = "#8b5cf6", width = 0.6) +
+    coord_flip() +
+    labs(x = NULL, y = "% tăng MSE") +
+    my_theme
+})
+
+# RMSE test của KNN theo k = 1..25
+output$plot_k_rmse <- renderPlot({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  X_sc <- scale(kq$X_all, center = kq$mu, scale = kq$sd_v)
+  X_tr <- X_sc[ kq$idx, , drop = FALSE]
+  X_te <- X_sc[-kq$idx, , drop = FALSE]
+  y_tr <- kq$train$hwy
+  y_te <- kq$test$hwy
+
+  ks    <- 1:25
+  rmses <- sapply(ks, function(k) {
+    p <- knn_reg(X_tr, y_tr, X_te, k)
+    sqrt(mean((y_te - p)^2))
+  })
+
+  df_k   <- data.frame(k = ks, rmse = rmses)
+  k_chon <- kq$k
+
+  ggplot(df_k, aes(x = k, y = rmse)) +
+    geom_line(color = "#0284c7", linewidth = 1) +
+    geom_point(color = "#0284c7", size = 2) +
+    geom_point(data = df_k[df_k$k == k_chon, ],
+               aes(x = k, y = rmse), color = "#ef4444", size = 4) +
+    labs(x = "k", y = "RMSE Test") +
+    my_theme
+})
+
+# Q-Q plot phần dư hồi quy
+output$plot_qq <- renderPlot({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  phan_du <- residuals(kq$m_lm)
+  df_qq <- data.frame(phan_du = phan_du)
+
+  ggplot(df_qq, aes(sample = phan_du)) +
+    stat_qq(color = "#6d28d9", alpha = 0.7, size = 2) +
+    stat_qq_line(color = "#ef4444", linewidth = 1.1, linetype = "dashed") +
+    labs(x = "Phân vị lý thuyết", y = "Phân vị mẫu") +
+    my_theme
+})
+
+# Biểu đồ phần dư hồi quy
+output$plot_residual <- renderPlot({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  du_bao_lm <- kq$du_bao[["Hồi quy LM"]]
+  df_pdu <- data.frame(du_bao  = du_bao_lm,
+                       phan_du = kq$test$hwy - du_bao_lm)
+
+  ggplot(df_pdu, aes(x = du_bao, y = phan_du)) +
+    geom_point(color = "#f59e0b", alpha = 0.65, size = 2.5) +
+    geom_hline(yintercept = 0, color = "#ef4444",
+               linewidth = 1.1, linetype = "dashed") +
+    geom_smooth(method = "loess", se = FALSE,
+                color = "#0284c7", linewidth = 1) +
+    labs(x = "Dự báo (mpg)", y = "Phần dư") +
+    my_theme
+})
+
+# Kiểm định chéo 5-fold
+output$bang_cv <- renderTable({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  set.seed(42)
+  n     <- nrow(xe_df)
+  folds <- sample(rep(1:5, length.out = n))
+
+  cv_one <- function(fold_i) {
+    tr <- xe_df[folds != fold_i, ]
+    te <- xe_df[folds == fold_i, ]
+
+    # LM
+    m   <- lm(kq$cong_thuc, data = tr)
+    cs_lm_cv <- tinh_chi_so(te$hwy, predict(m, newdata = te))
+
+    # RF
+    rf  <- randomForest(kq$cong_thuc, data = tr, ntree = kq$ntree)
+    cs_rf_cv <- tinh_chi_so(te$hwy, predict(rf, newdata = te))
+
+    # KNN
+    X_f   <- model.matrix(kq$cong_thuc, xe_df)[, -1, drop = FALSE]
+    mu_f  <- colMeans(X_f[folds != fold_i, , drop = FALSE])
+    sd_f  <- apply(X_f[folds != fold_i, , drop = FALSE], 2, sd)
+    sd_f[sd_f == 0] <- 1
+    X_sc_f <- scale(X_f, center = mu_f, scale = sd_f)
+    p_knn_f <- knn_reg(X_sc_f[folds != fold_i, , drop = FALSE],
+                       tr$hwy,
+                       X_sc_f[folds == fold_i, , drop = FALSE],
+                       kq$k)
+    cs_knn_cv <- tinh_chi_so(te$hwy, p_knn_f)
+
+    list(lm = cs_lm_cv, rf = cs_rf_cv, knn = cs_knn_cv)
+  }
+
+  res <- lapply(1:5, cv_one)
+
+  agg <- function(nm, metric) {
+    vals <- sapply(res, function(r) r[[nm]][metric])
+    c(mean = mean(vals), sd = sd(vals))
+  }
+
+  data.frame(
+    `Mô hình`         = c("Hồi quy LM", "Random Forest", "KNN"),
+    `RMSE trung bình` = round(c(agg("lm","RMSE")["mean"],
+                                agg("rf","RMSE")["mean"],
+                                agg("knn","RMSE")["mean"]), 3),
+    `Độ lệch chuẩn`   = round(c(agg("lm","RMSE")["sd"],
+                                agg("rf","RMSE")["sd"],
+                                agg("knn","RMSE")["sd"]), 3),
+    check.names = FALSE
+  )
+}, striped = TRUE, hover = TRUE, bordered = TRUE, align = "c")
+
+# Dự đoán xe mới
+output$du_doan_moi <- renderUI({
+  kq <- mo_hinh_rv()
+  req(!is.null(kq))
+
+  o_box <- function(nhan, gia_tri, mau_bg, mau_chu) {
+    tags$div(
+      class = "du-doan-box",
+      style = sprintf("background:%s;", mau_bg),
+      tags$div(style = sprintf("font-size:12px; font-weight:700; color:%s;", mau_chu), nhan),
+      tags$div(style = sprintf("font-size:22px; font-weight:800; color:%s;", mau_chu), gia_tri)
+    )
+  }
+
+  # Dòng xe mới
+  xe_moi <- data.frame(
+    displ  = input$new_displ,
+    cyl    = as.numeric(input$new_cyl),
+    drv    = factor(input$new_drv,    levels = levels(xe_df$drv)),
+    hop_so = factor(input$new_hop_so, levels = levels(xe_df$hop_so)),
+    class  = factor(input$new_class,  levels = levels(xe_df$class)),
+    cty    = median(xe_df$cty),
+    hwy    = 0
+  )
+
+  # Dự báo LM + khoảng dự báo 95%
+  p_lm <- predict(kq$m_lm, xe_moi, interval = "prediction", level = 0.95)
+  str_lm <- sprintf("%.1f mpg  [%.1f – %.1f]", p_lm[1,"fit"], p_lm[1,"lwr"], p_lm[1,"upr"])
+
+  # Dự báo RF
+  p_rf   <- predict(kq$m_rf, xe_moi)
+  str_rf <- sprintf("%.1f mpg", p_rf)
+
+  # Dự báo KNN
+  X_ghep <- model.matrix(kq$cong_thuc,
+                         rbind(as.data.frame(xe_df[, names(xe_moi)]), xe_moi))
+  X_moi_sc <- scale(X_ghep[nrow(X_ghep), -1, drop = FALSE],
+                    center = kq$mu, scale = kq$sd_v)
+  X_tr_sc  <- scale(kq$X_all[kq$idx, , drop = FALSE],
+                    center = kq$mu, scale = kq$sd_v)
+  p_knn    <- knn_reg(X_tr_sc, kq$train$hwy, X_moi_sc, kq$k)
+  str_knn  <- sprintf("%.1f mpg", p_knn)
+
+  # Ghi chú biến đang dùng
+  ghi_chu <- paste0("Biến đang dùng: ", paste(kq$bien, collapse = ", "),
+                    " — các ô nhập khác không ảnh hưởng kết quả.")
+  if ("cty" %in% kq$bien)
+    ghi_chu <- paste0(ghi_chu,
+                      sprintf(" cty lấy theo trung vị %g mpg.", median(xe_df$cty)))
+
+  tags$div(
+    tags$h5("Dự đoán hiệu suất cao tốc (hwy) cho xe mới:",
+            style = "margin-bottom:10px; color:#0284c7;"),
+    tags$div(
+      style = "display:flex; gap:12px; flex-wrap:wrap;",
+      o_box("Hồi quy LM (khoảng dự báo 95%)", str_lm, "#dbeafe", "#1d4ed8"),
+      o_box("Random Forest",           str_rf,  "#ede9fe", "#6d28d9"),
+      o_box("KNN",                     str_knn, "#dcfce7", "#166534")
+    ),
+    tags$p(ghi_chu, class = "ghi-chu-bd")
+  )
+})
+```
+

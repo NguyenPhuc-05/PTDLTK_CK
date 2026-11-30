@@ -1,0 +1,7 @@
+.Rhistory
+.RData
+.Rproj.user/
+.quarto/
+*_files/
+*.html
+rsconnect/
