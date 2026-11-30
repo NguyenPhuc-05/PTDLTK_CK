@@ -725,7 +725,7 @@ output$table_top7 <- renderTable({
     head(7) %>%
     select(manufacturer, model, hop_so, cty, hwy) %>%
     rename(
-      Hãng = manufacturer, `Dòng xe` = model,
+      `Hãng` = manufacturer, `Dòng xe` = model,
       `Hộp số` = hop_so, `N.Thành` = cty, `C.Tốc` = hwy
     )
 }, striped = TRUE, hover = TRUE, bordered = TRUE, align = "c")
